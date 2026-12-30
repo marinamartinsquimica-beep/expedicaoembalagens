@@ -23,22 +23,23 @@ function drawStock(){
  $("stockForm").querySelectorAll("input,select,button").forEach(x=>x.disabled=!demo||!stockReady);
  $("stockImport").disabled=!demo||!stockReady;
  $("stockModel").disabled=!stockReady;
- const q=$("stockSearch").value.toLowerCase(), rows=demo?(state.demo.entradas||[]):[];
+ const q=$("stockSearch").value.toLowerCase(), rows=demo?estoqueAtivo(state.demo):[];
  $("stockTotal").textContent=fmt(rows.reduce((n,e)=>n+saldoEntrada(e),0));
  $("stockList").innerHTML=rows.filter(e=>[e.codigo,e.nf,sku(e.codigo)?.nome,sku(e.codigo)?.categoria].join(" ").toLowerCase().includes(q)).slice().sort((a,b)=>a.codigo.localeCompare(b.codigo)||a.data.localeCompare(b.data)||a.id.localeCompare(b.id)).map(e=>{
  const p=sku(e.codigo)||{nome:e.codigo,categoria:""};const saldo=saldoEntrada(e);
  return '<article class="order"><div class="order-head"><strong>'+esc(e.codigo)+'</strong><span class="pill '+(saldo?'':'concluido')+'">'+fmt(saldo)+' disponíveis</span></div><h3>'+esc(p.nome)+'</h3><div class="muted">'+esc(p.categoria)+' · Entrada '+esc(date(e.data))+'</div><div>NF: <strong>'+esc(e.nf)+'</strong></div><div class="metrics"><div><small>Entrada</small><b>'+fmt(e.volume)+'</b></div><div><small>Expedido</small><b>'+fmt(e.volume-saldo)+'</b></div><div><small>Saldo</small><b>'+fmt(saldo)+'</b></div></div></article>'
- }).join("")||'<div class="empty">Nenhum estoque nesta seleção.</div>';
+ }).join("")||(demo&&!rows.length?'<div class="empty"><strong>SEM ESTOQUE</strong></div>':'<div class="empty">Nenhum estoque nesta seleção.</div>');
 }
 function drawFIFO(o){
  const prev=$("nf").value, was=$("nf").dataset.order;
  const rows=state.mode==="demo"&&o?.balance?fifo(o.codigo):[];
  $("nf").innerHTML='<option value="">Escolha a Nota Fiscal</option>'+rows.map((e,i)=>'<option value="'+esc(e.id)+'">'+(i===0?"FIFO • ":"")+esc("NF "+e.nf+" · "+date(e.data)+" · Saldo "+fmt(saldoEntrada(e)))+'</option>').join("");
  const enabled=rows.length>0&&storageOK&&stockReady;
+ $("stockAddFromOrder").classList.toggle("hidden",!(state.mode==="demo"&&stockReady&&o?.balance&&!rows.length&&sku(o.codigo)));
  const active=was===o?.id&&rows.some(e=>e.id===prev)?prev:rows[0]?.id||"";
  $("nf").value=active;$("nf").dataset.order=o?.id||"";
  $("nf").disabled=!enabled;$("volume").disabled=!enabled;$("confirm").disabled=!enabled;
- if(!enabled){$("volume").value="";$("fifoMessage").textContent=o?.balance?(state.mode==="demo"?"Sem saldo de estoque para esse produto. Registre uma entrada.":"Novos envios reais indisponíveis até a integração."):"";return}
+ if(!enabled){$("volume").value="";$("fifoMessage").textContent=o?.balance?(state.mode==="demo"?"SEM ESTOQUE. Registre uma entrada para este produto.":"Novos envios reais indisponíveis até a integração."):"";return}
  const e=rows.find(x=>x.id===active);const lim=Math.min(o.balance,saldoEntrada(e));
  $("volume").max=lim;
  if(was!==o.id||prev!==active||!$("volume").value||Number($("volume").value)>lim)$("volume").value=lim;
@@ -85,4 +86,67 @@ async function bootStock(){
  $("stockModel").onclick=modelStock;$("stockImport").onclick=()=>$("stockFile").click();
  $("stockFile").onchange=async e=>{try{if(e.target.files[0]){const a=await importStock(e.target.files[0]);noticeStock(a.added+" entrada(s) registrada(s); "+a.skipped+" duplicada(s) ignorada(s).")}}catch(err){noticeStock(err.message,true)}finally{e.target.value=""}};
  $("nf").onchange=selectNF;
+ $("stockAddFromOrder").onclick=prepararEntradaDoPedido;
+}
+
+// Gerador de pedidos de homologação: usa apenas estoque simulado existente.
+// Não cria estoque, não altera pedido anterior nem consulta Supabase.
+function saldoLivreDemo(c,b=state.demo){
+ const saldo=fifo(c,b).reduce((n,e)=>n+saldoEntrada(e,b),0);
+ const pendentes=summary(b).filter(o=>!o.archived&&o.codigo===c).reduce((n,o)=>n+o.balance,0);
+ return Math.max(0,saldo-pendentes);
+}
+function simularNovoPedido(){
+ if(state.mode!=="demo")return;
+ if(!stockReady){$("settingsMessage").textContent="Aguarde o carregamento do cadastro.";return}
+ const chosen=catalogo.map(p=>({p,livre:saldoLivreDemo(p.codigo)})).filter(x=>x.livre>0).sort((a,b)=>b.livre-a.livre||a.p.codigo.localeCompare(b.p.codigo))[0];
+ if(!chosen){changeTab("estoque");noticeStock("Não há saldo livre para um novo pedido simulado. Registre uma entrada ou conclua os pedidos pendentes.",true);return}
+ const {p,livre}=chosen;const id="DEMO-"+crypto.randomUUID();const next=structuredClone(state);
+ next.demo.orders.push({id,data:dateToday(),categoria:p.categoria,codigo:p.codigo,descricao:p.nome,pedir:Math.min(240,livre)});
+ if(!persist(next)){$("settingsMessage").textContent="Não foi possível salvar o pedido.";return}
+ current=id;$("search").value="";$("filter").value="open";$("nf").value="";$("volume").value="";changeTab("pedidos");render();setMessage("Pedido simulado criado. Confira a nota sugerida e confirme o envio.");
+ $("formbox").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function prepararEntradaDoPedido(){
+ if(state.mode!=="demo"||!stockReady)return;
+ const o=summary().find(x=>x.id===current&&!x.archived),p=o&&sku(o.codigo);
+ if(!p||!o.balance)return;
+ changeTab("estoque");$("stockCategory").value=p.categoria;optionsProd();$("stockProduct").value=p.codigo;$("stockCode").value=p.codigo;$("stockVolume").value=o.balance;
+ $("stockNF").value="";noticeStock("Informe a Nota Fiscal e confirme a entrada simulada deste produto. O pedido existente será preservado.");
+ $("stockForm").scrollIntoView({behavior:"smooth",block:"start"});
+}
+
+// Entradas zeradas ficam no registro histórico, não no estoque ativo.
+function estoqueAtivo(b=state.demo){return (b.entradas||[]).filter(e=>saldoEntrada(e,b)>0)}
+function statusEntrada(e,b=state.demo){
+ if(saldoEntrada(e,b)>0)return "Nota com saldo";
+ return (b.entradas||[]).some(x=>x.nf===e.nf&&saldoEntrada(x,b)>0)?"Item da nota finalizado":"Nota finalizada";
+}
+function notaStatusNovoEnvio(e,v,b=state.demo){
+ if(saldoEntrada(e,b)-v>0)return "Nota com saldo";
+ return (b.entradas||[]).some(x=>x.id!==e.id&&x.nf===e.nf&&saldoEntrada(x,b)>0)?"Item da nota finalizado":"Nota finalizada";
+}
+function notaStatusHistorico(h,b=state.demo){
+ if(!h.entradaId)return "Envio anterior sem vínculo com estoque";
+ if(["Nota com saldo","Item da nota finalizado","Nota finalizada"].includes(h.notaStatus))return h.notaStatus;
+ const e=(b.entradas||[]).find(x=>x.id===h.entradaId), i=b.shipments.findIndex(x=>x.id===h.id);
+ if(!e||i<0)return "Vínculo não encontrado";
+ const at={...b,shipments:b.shipments.slice(0,i)};
+ return notaStatusNovoEnvio(e,h.volume,at);
+}
+// Cenário explicitamente fictício e isolado: entradas de 100 e 160, pedido de 240.
+function simularPedidoDuasNotas(){
+ if(state.mode!=="demo"||!stockReady)return;
+ const pendentes=summary(state.demo).filter(o=>!o.archived&&o.balance>0);
+ const p=catalogo.find(x=>!pendentes.some(o=>o.codigo===x.codigo)&&!fifo(x.codigo,state.demo).length);
+ if(!p){changeTab("estoque");noticeStock("Não há produto sem estoque disponível para isolar a simulação de duas notas. Conclua ou utilize os pedidos existentes.",true);return}
+ const next=structuredClone(state), id="DEMO-"+crypto.randomUUID();
+ const code=Date.now().toString();let seq=1;while(next.demo.entradas.some(e=>e.nf===code+String(seq).padStart(4,"0")||e.nf===code+String(seq+1).padStart(4,"0")))seq+=2;
+ const nf1=code+String(seq).padStart(4,"0"),nf2=code+String(seq+1).padStart(4,"0");
+ const old=new Date(dateToday()+"T12:00:00");old.setDate(old.getDate()-1);const data1=old.toLocaleDateString("en-CA");
+ next.demo.entradas.push({id:crypto.randomUUID(),codigo:p.codigo,nf:nf1,data:data1,volume:100},{id:crypto.randomUUID(),codigo:p.codigo,nf:nf2,data:dateToday(),volume:160});
+ next.demo.orders.push({id,data:dateToday(),categoria:p.categoria,codigo:p.codigo,descricao:p.nome,pedir:240});
+ if(!persist(next)){$("settingsMessage").textContent="Falha ao salvar o cenário simulado.";return}
+ current=id;$("search").value="";$("filter").value="open";$("nf").value="";$("volume").value="";changeTab("pedidos");render();setMessage("Cenário fictício: pedido de 240, duas NFs de 100 e 160. A primeira será finalizada; a segunda atenderá os 140 restantes e manterá 20 em estoque.");
+ $("formbox").scrollIntoView({behavior:"smooth",block:"start"});
 }
