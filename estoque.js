@@ -1,5 +1,5 @@
 "use strict";
-let catalogo=[], stockReady=false;
+let catalogo=[], stockReady=false, editingEntradaId=null;
 function demoEntradas(){
  const today=dateToday(), prior=(days)=>{const d=new Date();d.setDate(d.getDate()-days);return d.toLocaleDateString("en-CA")};
  return [
@@ -17,17 +17,82 @@ function saldoEntrada(e,b=state.demo){return e.volume-b.shipments.filter(h=>h.en
 function fifo(c,b=state.demo){return (b.entradas||[]).filter(e=>e.codigo===c&&saldoEntrada(e,b)>0).sort((a,b)=>a.data.localeCompare(b.data))}
 function noticeStock(t,error=false){$("stockMessage").textContent=t;$("stockMessage").className="notice"+(error?" error":"")}
 function optionsProd(){const c=$("stockCategory").value;const p=catalogo.filter(x=>x.categoria===c);$("stockProduct").innerHTML='<option value="">Escolher embalagem</option>'+p.map(x=>'<option value="'+esc(x.codigo)+'">'+esc(x.codigo+' — '+x.nome)+'</option>').join("");$("stockCode").value=""}
+function entradaSnapshot(e){return {codigo:e.codigo,nf:e.nf,data:e.data,volume:e.volume}}
+function ajustarEntrada(id,values,motivo){
+ if(state.mode!=="demo"||!stockReady||!storageOK)throw Error("Edição indisponível neste modo.");
+ const next=structuredClone(state), b=next.demo, e=b.entradas.find(x=>x.id===id);
+ if(!e)throw Error("Entrada não encontrada.");
+ const depois=validaEntrada(entradaSnapshot(values)), antes=entradaSnapshot(e);
+ motivo=String(motivo??"").trim();
+ if(!motivo||motivo.length>500)throw Error("Informe o motivo do ajuste (até 500 caracteres).");
+ if(JSON.stringify(antes)===JSON.stringify(depois))throw Error("Nenhuma alteração foi feita.");
+ const expedido=e.volume-saldoEntrada(e,b);
+ if(depois.volume<expedido)throw Error("O volume não pode ser menor que o já expedido ("+fmt(expedido)+").");
+ if(expedido>0&&(depois.codigo!==antes.codigo||depois.nf!==antes.nf))throw Error("Código e NF não podem mudar após expedição, para preservar a rastreabilidade dos envios.");
+ if(b.entradas.some(x=>x.id!==id&&keyEntrada(x)===keyEntrada(depois)))throw Error("Já existe uma entrada com este código, NF e data.");
+ const log=b.ajustesEntradas??(b.ajustesEntradas=[]);
+ let protocolo;do{protocolo="AJ-"+crypto.randomUUID()}while(log.some(a=>a.id===protocolo));
+ const a={id:protocolo,entradaId:id,at:new Date().toISOString(),motivo,antes,depois,expedido,saldoAntes:antes.volume-expedido,saldoDepois:depois.volume-expedido};
+ Object.assign(e,depois);log.push(a);
+ if(!persist(next))throw Error("Falha ao salvar. Nenhum ajuste foi registrado.");
+ return a;
+}
+function editarEntrada(id){
+ if(state.mode!=="demo"||!stockReady||!storageOK)return;
+ const e=(state.demo.entradas||[]).find(x=>x.id===id),p=e&&sku(e.codigo);
+ if(!p)return;
+ editingEntradaId=id;changeTab("estoque");
+ $("stockCategory").value=p.categoria;optionsProd();$("stockProduct").value=e.codigo;$("stockCode").value=e.codigo;
+ $("stockNF").value=e.nf;$("stockDate").value=e.data;$("stockVolume").value=e.volume;$("stockReason").value="";
+ drawStock();noticeStock("Corrija os campos e informe o motivo. O histórico original será preservado.");
+ $("stockForm").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function cancelarEdicaoEntrada(){
+ editingEntradaId=null;$("stockReason").value="";$("stockNF").value="";$("stockVolume").value="";$("stockDate").value=dateToday();
+ $("stockCategory").value="";optionsProd();drawStock();
+}
+function drawAjustesEntradas(){
+ const b=state.demo, demo=state.mode==="demo";
+ const ajustes=demo?(b.ajustesEntradas||[]):[];
+ $("entryAdjustments").innerHTML=ajustes.length?[...ajustes].reverse().map(a=>'<article class="history-row"><strong>'+esc(a.id)+'</strong><div class="muted">'+esc(stamp(a.at))+'</div><p>'+esc(a.motivo)+'</p><div>Antes: '+esc(a.antes.codigo)+' · NF '+esc(a.antes.nf)+' · '+esc(date(a.antes.data))+' · '+fmt(a.antes.volume)+'</div><div>Depois: '+esc(a.depois.codigo)+' · NF '+esc(a.depois.nf)+' · '+esc(date(a.depois.data))+' · '+fmt(a.depois.volume)+'</div><div>Diferença de volume: '+fmt(a.depois.volume-a.antes.volume)+'</div></article>').join(""):'<div class="empty">Nenhum ajuste de entrada registrado.</div>';
+ const finalizadas=demo?(b.entradas||[]).filter(e=>saldoEntrada(e,b)===0):[];
+ $("closedEntries").innerHTML=finalizadas.length?finalizadas.map(e=>'<article class="history-row"><strong>'+esc(e.codigo)+' · NF '+esc(e.nf)+'</strong><div class="muted">'+esc(date(e.data))+' · '+esc(statusEntrada(e,b))+'</div><button type="button" class="outline" data-edit-entry="'+esc(e.id)+'">Editar entrada</button></article>').join(""):'<div class="empty">Nenhuma entrada finalizada.</div>';
+}
+function validarAjustesBackup(b){
+ if(b.ajustesEntradas===undefined)return;
+ if(!Array.isArray(b.ajustesEntradas))throw Error("Histórico de ajustes inválido.");
+ const ids=new Set(), entradas=new Map((b.entradas||[]).map(e=>[e.id,e])), ultimos=new Map();
+ for(const a of b.ajustesEntradas){
+  if(!a||typeof a.id!=="string"||!/^AJ-[0-9a-f-]{36}$/i.test(a.id)||ids.has(a.id)||!entradas.has(a.entradaId)||!Number.isFinite(Date.parse(a.at))||typeof a.motivo!=="string"||!a.motivo.trim()||a.motivo.length>500)throw Error("Registro de ajuste inválido.");
+  validaEntrada(a.antes);validaEntrada(a.depois);
+  if(!Number.isSafeInteger(a.expedido)||a.expedido<0||a.saldoAntes!==a.antes.volume-a.expedido||a.saldoDepois!==a.depois.volume-a.expedido||a.saldoAntes<0||a.saldoDepois<0)throw Error("Saldo de ajuste inválido.");
+  if(ultimos.has(a.entradaId)&&JSON.stringify(ultimos.get(a.entradaId))!==JSON.stringify(entradaSnapshot(a.antes)))throw Error("Sequência de ajustes divergente.");
+  ids.add(a.id);ultimos.set(a.entradaId,entradaSnapshot(a.depois));
+ }
+ for(const [id,last] of ultimos)if(JSON.stringify(last)!==JSON.stringify(entradaSnapshot(entradas.get(id))))throw Error("Último ajuste diverge da entrada.");
+}
+function linhasAjustes(b){
+ return [["Código único do ajuste","ID entrada","Data e hora","Motivo","Código anterior","Código corrigido","NF anterior","NF corrigida","Data anterior","Data corrigida","Volume anterior","Volume corrigido","Diferença de volume","Volume já expedido","Saldo anterior","Saldo corrigido"],...(b.ajustesEntradas||[]).map(a=>[a.id,a.entradaId,stamp(a.at),a.motivo,a.antes.codigo,a.depois.codigo,a.antes.nf,a.depois.nf,date(a.antes.data),date(a.depois.data),a.antes.volume,a.depois.volume,a.depois.volume-a.antes.volume,a.expedido,a.saldoAntes,a.saldoDepois])];
+}
 function drawStock(){
  const demo=state.mode==="demo";
  $("stockMode").textContent=demo?"Homologação • estoque fictício neste aparelho":"Consulta anterior. Para testar entradas e FIFO, selecione Demonstração em Ajustes.";
  $("stockForm").querySelectorAll("input,select,button").forEach(x=>x.disabled=!demo||!stockReady);
+ const edited=demo&&(state.demo.entradas||[]).find(e=>e.id===editingEntradaId);
+ if(!edited)editingEntradaId=null;
+ $("stockFormTitle").textContent=edited?"Editar entrada":"Entrada de estoque";
+ $("stockSubmit").textContent=edited?"Salvar ajuste":"Dar entrada";
+ $("stockReasonWrap").classList.toggle("hidden",!edited);
+ $("stockReason").required=!!edited;
+ $("stockCancelEdit").classList.toggle("hidden",!edited);
+ if(edited&&edited.volume-saldoEntrada(edited)>0){$("stockCategory").disabled=true;$("stockProduct").disabled=true;$("stockNF").disabled=true;}
  $("stockImport").disabled=!demo||!stockReady;
  $("stockModel").disabled=!stockReady;
  const q=$("stockSearch").value.toLowerCase(), rows=demo?estoqueAtivo(state.demo):[];
  $("stockTotal").textContent=fmt(rows.reduce((n,e)=>n+saldoEntrada(e),0));
  $("stockList").innerHTML=rows.filter(e=>[e.codigo,e.nf,sku(e.codigo)?.nome,sku(e.codigo)?.categoria].join(" ").toLowerCase().includes(q)).slice().sort((a,b)=>a.codigo.localeCompare(b.codigo)||a.data.localeCompare(b.data)||a.id.localeCompare(b.id)).map(e=>{
  const p=sku(e.codigo)||{nome:e.codigo,categoria:""};const saldo=saldoEntrada(e);
- return '<article class="order"><div class="order-head"><strong>'+esc(e.codigo)+'</strong><span class="pill '+(saldo?'':'concluido')+'">'+fmt(saldo)+' disponíveis</span></div><h3>'+esc(p.nome)+'</h3><div class="muted">'+esc(p.categoria)+' · Entrada '+esc(date(e.data))+'</div><div>NF: <strong>'+esc(e.nf)+'</strong></div><div class="metrics"><div><small>Entrada</small><b>'+fmt(e.volume)+'</b></div><div><small>Expedido</small><b>'+fmt(e.volume-saldo)+'</b></div><div><small>Saldo</small><b>'+fmt(saldo)+'</b></div></div></article>'
+ return '<article class="order"><div class="order-head"><strong>'+esc(e.codigo)+'</strong><span class="pill '+(saldo?'':'concluido')+'">'+fmt(saldo)+' disponíveis</span></div><h3>'+esc(p.nome)+'</h3><div class="muted">'+esc(p.categoria)+' · Entrada '+esc(date(e.data))+'</div><div>NF: <strong>'+esc(e.nf)+'</strong></div><div class="metrics"><div><small>Entrada</small><b>'+fmt(e.volume)+'</b></div><div><small>Expedido</small><b>'+fmt(e.volume-saldo)+'</b></div><div><small>Saldo</small><b>'+fmt(saldo)+'</b></div></div><div class="actions"><button type="button" class="outline" data-edit-entry="'+esc(e.id)+'">Editar entrada</button></div></article>'
  }).join("")||(demo&&!rows.length?'<div class="empty"><strong>SEM ESTOQUE</strong></div>':'<div class="empty">Nenhum estoque nesta seleção.</div>');
 }
 function drawFIFO(o){
@@ -78,11 +143,13 @@ async function bootStock(){
  try{catalogo=await fetch("./catalogo.json").then(r=>{if(!r.ok)throw Error("Cadastro indisponível");return r.json()});if(catalogo.length!==50)throw Error("Cadastro incompleto");stockReady=true;
  if(!Array.isArray(state.demo.entradas)){const next=structuredClone(state);next.demo.entradas=demoEntradas();persist(next)}
  $("stockCategory").innerHTML='<option value="">Escolher categoria</option>'+[...new Set(catalogo.map(x=>x.categoria))].map(c=>'<option>'+esc(c)+'</option>').join("");
- $("stockDate").value=dateToday();optionsProd();render();
+ validarAjustesBackup(state.demo);$("stockDate").value=dateToday();optionsProd();render();
  }catch(e){noticeStock(e.message,true)}
  $("stockCategory").onchange=optionsProd;$("stockProduct").onchange=()=>{$("stockCode").value=$("stockProduct").value};
  $("stockSearch").oninput=drawStock;
- $("stockForm").onsubmit=e=>{e.preventDefault();try{const result=addEntries([{codigo:$("stockProduct").value,nf:$("stockNF").value.trim(),data:$("stockDate").value,volume:Number($("stockVolume").value)}]);noticeStock(result.added?"Entrada registrada.":"Entrada idêntica já existente.");$("stockNF").value="";$("stockVolume").value=""}catch(err){noticeStock(err.message,true)}};
+ for(const el of ["stockList","closedEntries"])$(el).onclick=ev=>{const btn=ev.target.closest("[data-edit-entry]");if(btn)editarEntrada(btn.dataset.editEntry)};
+ $("stockCancelEdit").onclick=()=>{cancelarEdicaoEntrada();noticeStock("Edição cancelada. Nenhum dado alterado.")};
+ $("stockForm").onsubmit=e=>{e.preventDefault();try{const values={codigo:$("stockProduct").value,nf:$("stockNF").value.trim(),data:$("stockDate").value,volume:Number($("stockVolume").value)};if(editingEntradaId){const a=ajustarEntrada(editingEntradaId,values,$("stockReason").value);cancelarEdicaoEntrada();render();noticeStock("Ajuste registrado: "+a.id)}else{const result=addEntries([values]);noticeStock(result.added?"Entrada registrada.":"Entrada idêntica já existente.");$("stockNF").value="";$("stockVolume").value=""}}catch(err){noticeStock(err.message,true)}};
  $("stockModel").onclick=modelStock;$("stockImport").onclick=()=>$("stockFile").click();
  $("stockFile").onchange=async e=>{try{if(e.target.files[0]){const a=await importStock(e.target.files[0]);noticeStock(a.added+" entrada(s) registrada(s); "+a.skipped+" duplicada(s) ignorada(s).")}}catch(err){noticeStock(err.message,true)}finally{e.target.value=""}};
  $("nf").onchange=selectNF;
@@ -111,7 +178,7 @@ function prepararEntradaDoPedido(){
  if(state.mode!=="demo"||!stockReady)return;
  const o=summary().find(x=>x.id===current&&!x.archived),p=o&&sku(o.codigo);
  if(!p||!o.balance)return;
- changeTab("estoque");$("stockCategory").value=p.categoria;optionsProd();$("stockProduct").value=p.codigo;$("stockCode").value=p.codigo;$("stockVolume").value=o.balance;
+ cancelarEdicaoEntrada();changeTab("estoque");$("stockCategory").value=p.categoria;optionsProd();$("stockProduct").value=p.codigo;$("stockCode").value=p.codigo;$("stockVolume").value=o.balance;
  $("stockNF").value="";noticeStock("Informe a Nota Fiscal e confirme a entrada simulada deste produto. O pedido existente será preservado.");
  $("stockForm").scrollIntoView({behavior:"smooth",block:"start"});
 }
