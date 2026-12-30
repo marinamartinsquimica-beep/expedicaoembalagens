@@ -1,0 +1,29 @@
+EXPEDIÇÃO DE EMBALAGENS — V0.1.0 | HOMOLOGAÇÃO
+Criadora: Marina Martins Costa
+
+TESTE LOCAL:
+1. Abra index.html no Chrome. O modo Demonstração já traz três pedidos fictícios.
+2. Escolha Atender, registre o volume e a NF. Podem existir várias NFs para o mesmo pedido.
+3. Gere o Excel. A primeira aba resume cada pedido; a segunda lista cada envio.
+4. Exporte o backup local para preservar a homologação.
+
+Em Ajustes, o modo Supabase — somente leitura consulta a tabela pedidos_embalagens
+do projeto existente, usando a URL e chave publicável do aplicativo original.
+O modo demonstração e os dados reais têm armazenamentos separados.
+Nenhuma escrita é feita no Supabase. Os envios ficam apenas no aparelho.
+A conexão real depende de rede, CORS e permissões; não foi confirmada neste teste.
+A sincronização de envios entre aparelhos exige nova tabela, autenticação,
+políticas de acesso e validação de saldo no servidor, em etapa posterior aprovada.
+Não utilize o registro local de homologação como registro oficial.
+
+PWA: os arquivos incluídos permitem hospedagem separada em HTTPS e cache local.
+O navegador precisa suportar armazenamento local. Abrir o HTML diretamente
+não equivale à instalação do PWA; cache offline e atualização requerem HTTPS
+ou localhost. Não publique nem substitua o aplicativo Controle de Embalagens.
+Não foi executado commit, push, publicação, alteração de banco ou contratação.
+
+VALIDAÇÃO: lógica JS executada com DOM e rede simulados: envio parcial/total,
+bloqueio de excesso, NF obrigatória, persistência simulada, isolamento de modos,
+consulta GET e preservação após falha de rede. XLSX aberto em leitor independente,
+com duas abas, totais e NFs com zeros à esquerda. Navegador local indisponível;
+teste visual, instalação PWA e conexão real ainda pendentes.
