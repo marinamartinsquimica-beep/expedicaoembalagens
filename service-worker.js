@@ -1,4 +1,4 @@
-const CACHE="expedicao-homologacao-0.2.11", ASSETS=["./","./index.html","./manifest.json","./galpao-icon-192.png","./galpao-icon-512.png","./catalogo.json","./xlsx.full.min.js"];
+const CACHE="expedicao-homologacao-0.2.12", ASSETS=["./","./index.html","./manifest.json","./galpao-icon-192.png","./galpao-icon-512.png","./catalogo.json","./xlsx.full.min.js"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(url=>new Request(url,{cache:"reload"}))))));
 self.addEventListener("activate",e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith("expedicao-homologacao-")&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener("message",e=>{if(e.data?.type==="SKIP_WAITING")self.skipWaiting()});
