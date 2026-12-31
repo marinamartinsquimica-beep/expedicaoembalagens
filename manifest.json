@@ -1,6 +1,6 @@
 {
-  "name": "Expedição de Embalagens",
-  "short_name": "Expedição",
+  "name": "Galpão - Embalagens",
+  "short_name": "Galpão - Embalagens",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -9,13 +9,13 @@
   "lang": "pt-BR",
   "icons": [
     {
-      "src": "icon-192.png?icone=20261231",
+      "src": "galpao-icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "icon-512.png?icone=20261231",
+      "src": "galpao-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
