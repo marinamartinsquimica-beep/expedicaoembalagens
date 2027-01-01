@@ -1,4 +1,4 @@
-const CACHE="expedicao-homologacao-0.2.14", ASSETS=["./","./index.html","./manifest.json","./galpao-icon-192.png","./galpao-icon-512.png","./catalogo.json","./xlsx.full.min.js"];
+const CACHE="expedicao-homologacao-0.2.15", ASSETS=["./","./index.html","./manifest.json","./galpao-icon-192.png","./galpao-icon-512.png","./catalogo.json","./xlsx.full.min.js"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(url=>new Request(url,{cache:"reload"}))))));
 self.addEventListener("activate",e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith("expedicao-homologacao-")&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener("message",e=>{if(e.data?.type==="SKIP_WAITING")self.skipWaiting()});
@@ -32,7 +32,7 @@ self.addEventListener('push',event=>{
   if(!p||p.v!==1||p.app!==PUSH_APP||!idPush(p.event)||!idPush(p.subscription))return;
   const titulo=p.tipo==='inventario_sala'&&PUSH_APP==='galpao'?'Inventário Sala recebido':p.tipo==='novo_pedido'&&PUSH_APP==='galpao'?'Novo pedido de embalagens':p.tipo==='atendimento_integral'&&PUSH_APP==='controle'?'Atendimento finalizado':p.tipo==='atendimento_excedente'&&PUSH_APP==='controle'?'Atendimento finalizado com excedente':null;
   if(!titulo||!await reservarEvento(p))return;
-  try{await self.registration.showNotification(titulo,{body:'Abra o aplicativo para conferir.',icon:'./galpao-icon-192.png',tag:'emb-'+p.event,renotify:false,data:{app:PUSH_APP,event:p.event,tipo:p.tipo},timestamp:Date.now()})}catch(e){await liberarEvento(p);throw e}
+  try{await self.registration.showNotification('Galpão - Embalagens',{body:titulo+'. Toque para conferir.',icon:'./galpao-icon-192.png',tag:'emb-'+p.event,renotify:false,data:{app:PUSH_APP,event:p.event,tipo:p.tipo},timestamp:Date.now()})}catch(e){await liberarEvento(p);throw e}
  })().catch(()=>{}));
 });
 self.addEventListener('notificationclick',event=>{
